@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/phone.css">
+<title>聊天画面</title>
+<body class="render">
+<main class="phone"></main>
+<script type="module">
+  import { makePhone } from '/phone.js';
+  window.loadScene = async project => {
+    const phone = makePhone(document.querySelector('.phone'), true);
+    window.drawFrame = phone.setTime;
+    return phone.setProject(project);
+  };
+</script>
+</body>
+</html>
