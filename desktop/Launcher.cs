@@ -11,14 +11,14 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("泡幕 BubbleCut")]
 [assembly: AssemblyProduct("泡幕 BubbleCut")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Launcher
 {
     const string Name = "泡幕 BubbleCut";
-    const string Signature = "\"app\":\"bubblecut\",\"version\":\"1.0.0\"";
+    const string Signature = "\"app\":\"bubblecut\",\"version\":\"1.1.0\"";
 
     [STAThread]
     static void Main(string[] args)

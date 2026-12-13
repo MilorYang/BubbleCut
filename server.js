@@ -1,3 +1,4 @@
+import { encodeMP4 } from './encoder.js';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createServer } from 'node:http';
@@ -174,34 +175,41 @@ async function renderVideo(project, name, fixedDuration) {
   let browser, encoder, completed;
   let diagnostics = '';
   try {
-    browser = await chromium.launch({ ...appBrowser, headless: true });
+    if (process.platform === 'win32' && !process.env.CHAT_CHROME) {
+      browser = await chromium.launch({channel:'msedge', headless:true})
+        .catch(() => chromium.launch(appBrowser));
+    } else browser = await chromium.launch(appBrowser);
     const page = await browser.newPage({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 3, locale: 'zh-CN' });
     await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
     await page.goto(origin + '/render.html');
     await page.waitForFunction(() => typeof window.loadScene === 'function');
     const duration = await page.evaluate(value => window.loadScene(value), project);
     const frames = Math.ceil((fixedDuration ?? duration) * 30 / 1000);
-    encoder = spawn(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error',
-      '-f', 'image2pipe', '-framerate', '30', '-vcodec', 'mjpeg', '-i', 'pipe:0',
-      '-an', '-c:v', 'libx264', '-vf', 'scale=in_range=full:out_range=limited:out_color_matrix=bt709',
-      '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_range', 'tv', '-preset', 'fast', '-crf', '18',
-      '-r', '30', '-fps_mode', 'cfr', '-movflags', '+faststart', temp],
-    { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
-    let encoderError;
-    encoder.stderr.setEncoding('utf8');
-    encoder.stderr.on('data', line => { diagnostics = (diagnostics + line).slice(-1000); });
-    encoder.stdin.on('error', error => { encoderError ||= error; });
-    encoder.on('error', error => { encoderError ||= error; });
-    completed = new Promise(resolve => encoder.once('close', resolve));
-    for (let index = 0; index < frames; index++) {
-      await page.evaluate(ms => window.drawFrame(ms), index * 1000 / 30);
-      const frame = await page.screenshot({ type: 'jpeg', quality: 94 });
-      if (encoderError) throw encoderError;
-      if (!encoder.stdin.write(frame)) await once(encoder.stdin, 'drain');
-      job.progress = Math.floor((index + 1) / frames * 97);
+    if (!process.env.CHAT_FFMPEG) {
+      await encodeMP4(page, temp, frames, value => { job.progress = value; });
+    } else {
+      encoder = spawn(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error',
+        '-f', 'image2pipe', '-framerate', '30', '-vcodec', 'mjpeg', '-i', 'pipe:0',
+        '-an', '-c:v', 'libx264', '-vf', 'scale=in_range=full:out_range=limited:out_color_matrix=bt709',
+        '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_range', 'tv', '-preset', 'fast', '-crf', '18',
+        '-r', '30', '-fps_mode', 'cfr', '-movflags', '+faststart', temp],
+      { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+      let encoderError;
+      encoder.stderr.setEncoding('utf8');
+      encoder.stderr.on('data', line => { diagnostics = (diagnostics + line).slice(-1000); });
+      encoder.stdin.on('error', error => { encoderError ||= error; });
+      encoder.on('error', error => { encoderError ||= error; });
+      completed = new Promise(resolve => encoder.once('close', resolve));
+      for (let index = 0; index < frames; index++) {
+        await page.evaluate(ms => window.drawFrame(ms), index * 1000 / 30);
+        const frame = await page.screenshot({ type: 'jpeg', quality: 94 });
+        if (encoderError) throw encoderError;
+        if (!encoder.stdin.write(frame)) await once(encoder.stdin, 'drain');
+        job.progress = Math.floor((index + 1) / frames * 97);
+      }
+      encoder.stdin.end();
+      if (await completed !== 0) throw encoderError || new Error(diagnostics || '编码出错');
     }
-    encoder.stdin.end();
-    if (await completed !== 0) throw encoderError || new Error(diagnostics || '编码出错');
     await rename(temp, out);
     job = { state: 'done', progress: 100, file: '/download/' + name };
     console.log('视频已保存：' + out);
@@ -213,7 +221,7 @@ async function renderVideo(project, name, fixedDuration) {
     }
     await rm(temp, { force: true });
     const reason = error.code === 'ENOENT' ? '找不到 FFmpeg。请将 ffmpeg.exe 放到 BubbleCut 启动器旁并重启，或设置 CHAT_FFMPEG。' : /[Cc]hrom(?:e|ium).*not found|Executable doesn't exist/i.test(error.message)
-      ? '找不到 Chrome。请安装 Google Chrome，或设置 CHAT_CHROME 后重启。' : error.message;
+      ? '找不到浏览器。请安装 Edge 或 Chrome，或设置 CHAT_CHROME 后重启。' : error.message;
     job = { state: 'error', message: reason };
     console.error(reason);
     if (sampleMode) process.exitCode = 1;
@@ -228,7 +236,7 @@ const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, origin);
     if (req.method !== 'GET' && req.headers.origin !== origin) return json(res, 403, { error: '仅支持本页提交' });
     if (req.method === 'GET') {
-      if (pathname === '/api/version') return json(res, 200, { app: 'bubblecut', version: '1.0.0' });
+      if (pathname === '/api/version') return json(res, 200, { app: 'bubblecut', version: '1.1.0' });
       if (pathname === '/api/draft') return json(res, 200, await readJson(draft, clean));
       if (pathname === '/api/preferences') return json(res, 200, await readJson(preferences, cleanPreferences));
       if (pathname === '/api/export') return json(res, 200, job);
@@ -284,7 +292,7 @@ if (sampleMode) {
   await renderVideo(clean(example), 'chat-sample.mp4', 5000);
   server.close();
 } else {
-  console.log('泡幕 BubbleCut v1.0 已启动：' + origin);
+  console.log('泡幕 BubbleCut v1.1 已启动：' + origin);
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const opener = spawn('explorer.exe', [origin], { detached: true, stdio: 'ignore' });
     opener.on('error', () => console.log('请在浏览器打开 ' + origin));

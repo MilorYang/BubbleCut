@@ -1,6 +1,6 @@
 {
   "name": "bubblecut",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "泡幕 BubbleCut · 微信风格聊天视频编辑器",
   "type": "module",
@@ -10,6 +10,7 @@
     "sample": "node server.js --sample"
   },
   "dependencies": {
+    "mp4-muxer": "5.2.2",
     "playwright-core": "1.60.0"
   }
 }

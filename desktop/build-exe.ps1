@@ -13,8 +13,9 @@ try {
     Copy-Item -LiteralPath $node -Destination $stage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Node-LICENSE.txt') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $root 'public') -Destination $stage -Recurse
-    Copy-Item -LiteralPath (Join-Path $root 'package.json'),(Join-Path $root 'server.js') -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $root 'package.json'),(Join-Path $root 'server.js'),(Join-Path $root 'encoder.js') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $root 'node_modules/playwright-core') -Destination $modules -Recurse
+    Copy-Item -LiteralPath (Join-Path $root 'node_modules/mp4-muxer') -Destination $modules -Recurse
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
     $compilerArguments = @(

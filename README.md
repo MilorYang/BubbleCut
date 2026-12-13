@@ -4,7 +4,7 @@
 
 **写一段对话，做一条微信风格的竖屏短片。**
 
-v1.0　·　Windows x64　·　全程本地制作　·　MP4 / 1080 × 1920 / 30 fps
+v1.1　·　Windows x64　·　全程本地制作　·　MP4 / 1080 × 1920 / 30 fps
 
 [快速开始](#快速开始)　·　[从源码运行](#从源码运行)　·　[常见问题](#常见问题)
 
@@ -27,11 +27,11 @@ v1.0　·　Windows x64　·　全程本地制作　·　MP4 / 1080 × 1920 / 30
 
 ## 快速开始
 
-1. 在本仓库的 **Releases → v1.0 → Assets** 中下载 `BubbleCut-v1.0-win-x64.exe`，放到一个可写的独立文件夹。已内置 Node.js。
+1. 在本仓库的 **Releases → v1.1 → Assets** 中下载 `BubbleCut-v1.1-win-x64.exe`，放到一个可写的独立文件夹。已内置 Node.js。
 2. 双击 EXE，默认浏览器会打开[本地编辑器](http://127.0.0.1:3211)。点击 **添加消息**，选好角色，输入台词并点击 **添加到对话**。
 3. 点击 **播放预览**。满意后点击 **导出视频**，完成后可在 EXE 旁的 `输出` 文件夹找到无声 MP4。
 
-> **导出前请准备好 [Google Chrome](https://www.google.com/chrome/) 和 [FFmpeg](https://ffmpeg.org/download.html#build-windows)。** 两者均未打包进 EXE。选择支持 `libx264` 的 Windows 静态构建，解压后把 `bin/ffmpeg.exe` 放在泡幕 EXE 旁，退出托盘服务再重新启动。已配置 FFmpeg 的系统 PATH 时可跳过复制。
+> **无需单独安装 Node.js 或 FFmpeg。** 导出使用本机浏览器的 H.264 编码能力。Windows 优先使用自带的 Edge，无法启动时尝试 Chrome。请保留至少一个支持 WebCodecs H.264 的新版浏览器。
 
 ### 用键盘写对话
 
@@ -55,8 +55,8 @@ v1.0　·　Windows x64　·　全程本地制作　·　MP4 / 1080 × 1920 / 30
 | 变量 | 用途与默认值 |
 | --- | --- |
 | `CHAT_PORT` | 本地端口，默认 `3211` |
-| `CHAT_CHROME` | Chrome 可执行文件，默认查找标准安装位置 |
-| `CHAT_FFMPEG` | FFmpeg 可执行文件，优先于 EXE 同目录和 PATH |
+| `CHAT_CHROME` | 指定浏览器路径，默认优先使用 Edge |
+| `CHAT_FFMPEG` | 可选的外部编码器路径，优先于 EXE 旁的 ffmpeg.exe 和浏览器编码 |
 | `CHAT_DATA_DIR` | 草稿、偏好和导入素材，默认 `data/` |
 | `CHAT_OUTPUT_DIR` | 视频目录，默认 `输出/` |
 
@@ -69,11 +69,11 @@ npm ci
 npm start
 ```
 
-源码模式通过 PATH 或 `CHAT_FFMPEG` 查找 FFmpeg。运行 `npm run sample` 可用内置对话测试导出，结果写入 `输出/chat-sample.mp4`。
+默认使用浏览器编码。运行 `npm run sample` 可用内置对话测试导出，结果写入 `输出/chat-sample.mp4`。
 
 ### 构建 Windows EXE
 
-在 Windows x64 上安装 x64 版 Node.js 和 .NET Framework 4.5 或更高的 4.x 版本。完成 `npm ci` 后运行 `npm run build:win`，根目录会生成 `BubbleCut-v1.0-win-x64.exe`。首次启动会将运行文件解压到 `%LOCALAPPDATA%\BubbleCut`。
+在 Windows x64 上安装 x64 版 Node.js 和 .NET Framework 4.5 或更高的 4.x 版本。完成 `npm ci` 后运行 `npm run build:win`，根目录会生成 `BubbleCut-v1.1-win-x64.exe`。首次启动会将运行文件解压到 `%LOCALAPPDATA%\BubbleCut`。
 
 ---
 
