@@ -1,0 +1,34 @@
+import { projectStore } from '../projects.js';
+import { mkdtempSync,writeFileSync } from 'node:fs';
+import { strict as assert } from 'node:assert';
+import { example } from '../public/phone.js';
+const temp = mkdtempSync(import.meta.dirname+'/versions-');
+writeFileSync(temp+'/draft.json',JSON.stringify(example));
+const request = projectStore(temp,x=>x);
+const [first] = request({action:'list'});
+const id = first.id;
+let revision = 0;
+const call = (action,opts={})=>request({action,id,revision,...opts});
+call('archive');
+for (let n=0;n<27;n++) {
+  revision = call('save',{body:{...example,title:String(n)}}).revision;
+  call('close');
+  call('close');
+}
+assert.throws(()=>call('save',{revision:0,body:example}),/其他窗口/);
+const history = call('history').entries;
+assert.equal(history.length,22);
+assert.equal(history.at(-1).kind,'项目创建');
+assert.equal(history.at(-2).kind,'手动存档');
+const copy = call('copy');
+assert.throws(()=>request({id:copy.id,action:'restore',revision:0,version:history[0].id}));
+const original = call('restore',{version:history.at(-1).id});
+revision = original.revision;
+assert.deepEqual(original.body,example);
+const backup = call('history').entries[0];
+assert.equal(backup.kind,'恢复前备份');
+assert.equal(call('restore',{version:backup.id}).body.title,'26');
+call('delete');
+request({action:'delete',id:copy.id});
+assert.equal(projectStore(temp,x=>x)({action:'list'}).length,0);
+console.log('History retention, restore, isolation, migration and conflicts passed');

@@ -89,3 +89,7 @@
 [data-theme="dark"] .chat-input { background: #252525; }
 [data-theme="custom"] .chat-time { color: #fff; text-shadow: 0 1px 3px #111, 0 0 4px #222; }
 body.render { margin: 0; background: #ededed; }
+
+.group-name { font-size: 12px; color: #777; margin-bottom: 3px; max-width: 235px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-body .bubble { width: fit-content; }
+[data-theme="dark"] .group-name { color: #aaa; }

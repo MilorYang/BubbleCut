@@ -1,5 +1,6 @@
 import { encodeMP4 } from './encoder.js';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { projectStore } from './projects.js';
+import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,22 +9,21 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { inlineFaces, textParts } from './public/phone.js';
+import { timeline, inlineFaces, textParts } from './public/phone.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const data = process.env.CHAT_DATA_DIR || join(root, 'data');
 const media = join(data, 'media');
 const output = process.env.CHAT_OUTPUT_DIR || join(root, '输出');
-const draft = join(data, 'draft.json');
+let projects;
 const preferences = join(data, 'preferences.json');
 const ffmpeg = process.env.CHAT_FFMPEG || 'ffmpeg';
 const mime = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
   js: 'text/javascript; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', mp4: 'video/mp4' };
-const mediaPattern = /^\/media\/[0-9a-f]{64}\.(?:png|jpg|gif)$/;
-const emojiPattern = /^\/emoji\/face-[1-6]\.png$/;
+const assetPattern = /^\/(?:media\/[0-9a-f]{64}|emoji\/face-[1-6]|demo\/(?:an|xia|coast|wave))\.(?:png|jpg|gif)$/;
 const limit = (n, min, max, fallback) => Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
 const text = (value, length) => typeof value === 'string' ? value.slice(0, length) : '';
-const asset = value => typeof value === 'string' && (mediaPattern.test(value) || emojiPattern.test(value)) ? value : '';
+const asset = value => typeof value === 'string' && assetPattern.test(value) ? value : '';
 const sampleMode = process.argv.includes('--sample');
 let job = { state: 'idle' };
 let writeQueue = Promise.resolve();
@@ -31,22 +31,46 @@ let origin;
 
 function clean(value) {
   const person = (item, fallback) => ({ name: text(item?.name, 40) || fallback, avatar: asset(item?.avatar) });
+  const roles = [];
+  const ids = new Set();
+  const add = (id, item, fallback) => {
+    if (!id || ids.has(id)) return;
+    ids.add(id);
+    roles.push({ id, ...person(item, fallback) });
+  };
+  if (Array.isArray(value?.roles)) {
+    for (const r of value.roles) add(text(r?.id, 80), r, '角色 ' + (roles.length + 1));
+  }
+  if (!roles.length) add('me', value?.me, '我');
+  if (roles.length < 2) add(ids.has('other') ? 'me' : 'other', value?.other, '对方');
+  const selfRoleId = ids.has(value?.selfRoleId) ? value.selfRoleId : roles[0].id;
+  const peerId = roles.find(r => r.id === value?.peerId && r.id !== selfRoleId)?.id
+    ?? roles.find(r => r.id !== selfRoleId).id;
   return {
-    me: person(value?.me, '我'),
-    other: person(value?.other, '对方'),
+    composer: {
+      sender: text(value?.composer?.sender,80), anchor: text(value?.composer?.anchor,80),
+      text: text(value?.composer?.text,2000), image: asset(value?.composer?.image),
+      stickers: (Array.isArray(value?.composer?.stickers) ? value.composer.stickers : []).slice(0,200)
+        .map(s => ({token:text(s?.token,100),url:asset(s?.url)}))
+    },
+    exportSettings: { width: value?.exportSettings?.width === 720 ? 720 : 1080,
+      fps: value?.exportSettings?.fps === 24 ? 24 : 30 },
+    roles, selfRoleId, peerId, title: text(value?.title, 40),
+    mode: value?.mode === 'group' ? 'group' : 'private',
     interval: limit(value?.interval, 0, 20000, 550),
     typing: value?.typing !== false,
     statusTime: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value?.statusTime) ? value.statusTime : '09:41',
     theme: ['default', 'dark', 'custom'].includes(value?.theme) ? value.theme : 'default',
     background: /\.(png|jpg)$/.test(value?.background) ? asset(value.background) : '',
     messages: (Array.isArray(value?.messages) ? value.messages : []).flatMap(cleanMessage)
+      .map(m => ids.has(m.senderId) ? m : { ...m, senderId: peerId })
   };
 }
 
 function cleanMessage(value) {
   const message = {
     id: text(value?.id, 80) || randomUUID(),
-    sender: value?.sender === 'me' ? 'me' : 'other',
+    senderId: text(value?.senderId ?? value?.sender, 80),
     text: text(value?.text, 2000),
     image: asset(value?.image),
     delay: limit(value?.delay, 0, 20000, null),
@@ -179,20 +203,21 @@ async function renderVideo(project, name, fixedDuration) {
       browser = await chromium.launch({channel:'msedge', headless:true})
         .catch(() => chromium.launch(appBrowser));
     } else browser = await chromium.launch(appBrowser);
-    const page = await browser.newPage({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 3, locale: 'zh-CN' });
+    const page = await browser.newPage({ viewport: { width: 360, height: 640 }, deviceScaleFactor: project.exportSettings.width / 360, locale: 'zh-CN' });
     await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
     await page.goto(origin + '/render.html');
     await page.waitForFunction(() => typeof window.loadScene === 'function');
     const duration = await page.evaluate(value => window.loadScene(value), project);
-    const frames = Math.ceil((fixedDuration ?? duration) * 30 / 1000);
+    const {fps} = project.exportSettings;
+    const frames = Math.ceil((fixedDuration ?? duration) * fps / 1000);
     if (!process.env.CHAT_FFMPEG) {
-      await encodeMP4(page, temp, frames, value => { job.progress = value; });
+      await encodeMP4(page, temp, frames, project.exportSettings, value => { job.progress = value; });
     } else {
       encoder = spawn(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error',
-        '-f', 'image2pipe', '-framerate', '30', '-vcodec', 'mjpeg', '-i', 'pipe:0',
+        '-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'mjpeg', '-i', 'pipe:0',
         '-an', '-c:v', 'libx264', '-vf', 'scale=in_range=full:out_range=limited:out_color_matrix=bt709',
         '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_range', 'tv', '-preset', 'fast', '-crf', '18',
-        '-r', '30', '-fps_mode', 'cfr', '-movflags', '+faststart', temp],
+        '-r', String(fps), '-fps_mode', 'cfr', '-movflags', '+faststart', temp],
       { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
       let encoderError;
       encoder.stderr.setEncoding('utf8');
@@ -201,7 +226,7 @@ async function renderVideo(project, name, fixedDuration) {
       encoder.on('error', error => { encoderError ||= error; });
       completed = new Promise(resolve => encoder.once('close', resolve));
       for (let index = 0; index < frames; index++) {
-        await page.evaluate(ms => window.drawFrame(ms), index * 1000 / 30);
+        await page.evaluate(ms => window.drawFrame(ms), index * 1000 / fps);
         const frame = await page.screenshot({ type: 'jpeg', quality: 94 });
         if (encoderError) throw encoderError;
         if (!encoder.stdin.write(frame)) await once(encoder.stdin, 'drain');
@@ -211,7 +236,7 @@ async function renderVideo(project, name, fixedDuration) {
       if (await completed !== 0) throw encoderError || new Error(diagnostics || '编码出错');
     }
     await rename(temp, out);
-    job = { state: 'done', progress: 100, file: '/download/' + name };
+    job = { projectId:job.projectId, state: 'done', progress: 100, file: '/download/' + name };
     console.log('视频已保存：' + out);
   } catch (error) {
     if (encoder) {
@@ -222,7 +247,7 @@ async function renderVideo(project, name, fixedDuration) {
     await rm(temp, { force: true });
     const reason = error.code === 'ENOENT' ? '找不到 FFmpeg。请将 ffmpeg.exe 放到 BubbleCut 启动器旁并重启，或设置 CHAT_FFMPEG。' : /[Cc]hrom(?:e|ium).*not found|Executable doesn't exist/i.test(error.message)
       ? '找不到浏览器。请安装 Edge 或 Chrome，或设置 CHAT_CHROME 后重启。' : error.message;
-    job = { state: 'error', message: reason };
+    job = { projectId:job.projectId, state: 'error', message: reason };
     console.error(reason);
     if (sampleMode) process.exitCode = 1;
   } finally {
@@ -236,18 +261,17 @@ const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, origin);
     if (req.method !== 'GET' && req.headers.origin !== origin) return json(res, 403, { error: '仅支持本页提交' });
     if (req.method === 'GET') {
-      if (pathname === '/api/version') return json(res, 200, { app: 'bubblecut', version: '1.1.0' });
-      if (pathname === '/api/draft') return json(res, 200, await readJson(draft, clean));
+      if (pathname === '/api/version') return json(res, 200, { app: 'bubblecut', version: '1.2.0' });
       if (pathname === '/api/preferences') return json(res, 200, await readJson(preferences, cleanPreferences));
       if (pathname === '/api/export') return json(res, 200, job);
-      if (mediaPattern.test(pathname) || emojiPattern.test(pathname)) {
-        const base = pathname.startsWith('/media/') ? media : join(root, 'public', 'emoji');
+      if (assetPattern.test(pathname)) {
+        const base = pathname.startsWith('/media/') ? media : join(root, 'public', pathname.split('/')[1]);
         return await sendFile(res, join(base, pathname.split('/').at(-1)), pathname.split('.').at(-1));
       }
       const download = pathname.match(/^\/download\/(chat-[\w-]+\.mp4)$/);
       if (download) return await sendFile(res, join(output, download[1]), 'mp4', download[1]);
       const file = pathname === '/' ? 'index.html' : pathname.slice(1);
-      if (/^(?:index\.html|render\.html|phone\.(?:js|css)|editor\.(?:js|css)|tools\.js)$/.test(file)) {
+      if (/^(?:index\.html|render\.html|phone\.(?:js|css)|editor\.(?:js|css)|tools\.js|library\.js|icons\.js|studio\.css)$/.test(file)) {
         return await sendFile(res, join(root, 'public', file), file.split('.').at(-1));
       }
       return json(res, 404, { error: '文件不存在' });
@@ -255,9 +279,10 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/media') {
       return json(res, 201, { url: await importImage(req) });
     }
-    if (req.method === 'PUT' && pathname === '/api/draft') {
-      await saveJson(draft, clean(JSON.parse(await body(req, 4 * 1024 * 1024))));
-      return json(res, 200, { ok: true });
+    if (req.method === 'POST' && pathname === '/api/projects') {
+      const request = JSON.parse(await body(req, 4 * 1024 * 1024));
+      projects ??= projectStore(data, clean);
+      return json(res, 200, projects(request));
     }
     if (req.method === 'PUT' && pathname === '/api/preferences') {
       await saveJson(preferences, cleanPreferences(JSON.parse(await body(req, 4 * 1024 * 1024))));
@@ -265,10 +290,11 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && pathname === '/api/export') {
       if (job.state === 'running') return json(res, 409, { error: '已有视频正在导出' });
-      const project = clean(JSON.parse(await body(req, 4 * 1024 * 1024)));
+      const payload = JSON.parse(await body(req, 4 * 1024 * 1024));
+      const project = clean(payload);
       if (job.state === 'running') return json(res, 409, { error: '已有视频正在导出' });
-      if (!project.messages.some(m => m.image || m.text.trim())) return json(res, 400, { error: '请先添加消息' });
-      job = { state: 'running', progress: 0 };
+      if (!timeline(project).events.length) return json(res, 400, { error: '请先添加消息' });
+      job = { projectId:text(payload.projectId,80), state: 'running', progress: 0 };
       void renderVideo(project, 'chat-' + Date.now() + '.mp4');
       return json(res, 202, job);
     }
@@ -292,7 +318,7 @@ if (sampleMode) {
   await renderVideo(clean(example), 'chat-sample.mp4', 5000);
   server.close();
 } else {
-  console.log('泡幕 BubbleCut v1.1 已启动：' + origin);
+  console.log('泡幕 BubbleCut v1.2 已启动：' + origin);
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const opener = spawn('explorer.exe', [origin], { detached: true, stdio: 'ignore' });
     opener.on('error', () => console.log('请在浏览器打开 ' + origin));

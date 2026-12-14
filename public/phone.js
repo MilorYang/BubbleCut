@@ -7,29 +7,38 @@ export const inlineFaces = ['🙂', '😉', '😄', '😮', '💪', '😴'].map(
 export const textParts = text => text.split(/(〔表情:[^〕]+〕|🙂|😉|😄|😮|💪(?![🏻-🏿])|😴)/gu);
 const isGif = url => url.endsWith('.gif');
 
-export const emptyProject = {
-  me: { name: '我', avatar: '' },
-  other: { name: '对方', avatar: '' },
+export const example = {
+  mode: 'private', title: '', selfRoleId: 'me', peerId: 'other',
+  roles: [
+    { id: 'me', name: '林小夏', avatar: '/demo/xia.png' },
+    { id: 'other', name: '陈予安', avatar: '/demo/an.png' }
+  ],
   interval: 550,
   typing: true,
   statusTime: '09:41',
   theme: 'default',
   background: '',
-  messages: []
-};
-
-export const example = {
-  ...emptyProject,
   messages: [
-    { id: 'one', sender: 'other', text: '你好，可以开始了吗？', image: '', delay: null },
-    { id: 'two', sender: 'me', text: '可以，开始吧！', image: '', delay: null }
+    { id: 'one', senderId: 'other', text: '周末去看海吗？ 🌊', image: '', delay: null },
+    { id: 'two', senderId: 'me', text: '好呀，来看看我拍的晚霞。', image: '', delay: null },
+    { id: 'three', senderId: 'me', text: '', image: '/demo/coast.jpg', delay: null },
+    { id: 'four', senderId: 'other', text: '', image: '/demo/wave.gif', delay: null }
   ]
 };
 
+export function participants(project) {
+  return project.roles.filter(r => project.mode === 'group' || r.id === project.selfRoleId || r.id === project.peerId);
+}
+
+export function conversation(project) {
+  const ids = new Set(participants(project).map(r => r.id));
+  return project.messages.filter(m => ids.has(m.senderId));
+}
+
 export function timeline(project) {
   let time = 350;
-  const events = project.messages.filter(m => m.image || m.text.trim()).map(message => {
-    const letters = project.typing && message.sender === 'me' && !message.image
+  const events = conversation(project).filter(m => m.image || m.text.trim()).map(message => {
+    const letters = project.typing && message.senderId === project.selfRoleId && !message.image
       ? textParts(message.text).flatMap(part => message.stickers?.some(item => item.token === part)
         ? [part] : [...segmenter.segment(part)].map(item => item.segment))
       : [];
@@ -141,8 +150,8 @@ export function makePhone(root, exporting = false) {
 
   function append(event) {
     const { message, sent } = event;
-    const self = message.sender === 'me';
-    const person = self ? project.me : project.other;
+    const self = message.senderId === project.selfRoleId;
+    const person = project.roles.find(r => r.id === message.senderId);
     const row = element('div', self ? 'chat-line self' : 'chat-line');
     if (person.avatar) row.append(picture(person.avatar, 'avatar', person.name + '的头像', sent));
     else {
@@ -155,6 +164,13 @@ export function makePhone(root, exporting = false) {
       const bubble = element('div', 'bubble');
       paintText(bubble, message.text, message, sent);
       row.append(bubble);
+    }
+    if (!self && project.mode === 'group') {
+      const body = element('div', 'group-body');
+      const name = element('div', 'group-name');
+      name.textContent = person.name;
+      body.append(name, row.lastElementChild);
+      row.append(body);
     }
     list.append(row);
   }
@@ -219,6 +235,7 @@ export function makePhone(root, exporting = false) {
     }
     while (visible < plan.events.length && plan.events[visible].sent <= time) {
       append(plan.events[visible++]);
+      if (list.childElementCount > 32) list.firstElementChild.remove();
       changed = true;
     }
     const next = plan.events[visible];
@@ -239,22 +256,27 @@ export function makePhone(root, exporting = false) {
     })();
   }
 
-  function setProject(value) {
+  function setProject(value, focusId) {
     project = value;
     plan = timeline(value);
-    title.textContent = value.other.name || '对方';
+    title.textContent = value.mode === 'group'
+      ? (value.title.trim() || '群聊') + ' (' + value.roles.length + ')'
+      : value.roles.find(r => r.id === value.peerId).name || '对方';
     statusTime.textContent = value.statusTime || '09:41';
-    root.querySelector('.chat-time').textContent = statusTime.textContent.replace(/^0/, '');
     root.dataset.theme = value.theme || 'default';
     log.style.backgroundImage = value.theme === 'custom' && value.background ? `url("${value.background}")` : '';
     clear();
     if (!exporting) {
-      setTime(Infinity);
+      const index = plan.events.findIndex(e => e.message.id === focusId);
+      const end = index < 0 ? plan.events.length : index + 1;
+      visible = Math.max(0, end - 32);
+      while (visible < end) append(plan.events[visible++]);
+      scroll();
       return plan.duration;
     }
     return (async () => {
-      const urls = new Set([value.me.avatar, value.other.avatar, value.theme === 'custom' && value.background,
-        ...value.messages.flatMap(m => [m.image, ...(m.stickers ?? []).filter(s => m.text.includes(s.token)).map(s => s.url)])]);
+      const urls = new Set([...participants(value).map(r => r.avatar), value.theme === 'custom' && value.background,
+        ...conversation(value).flatMap(m => [m.image, ...(m.stickers ?? []).filter(s => m.text.includes(s.token)).map(s => s.url)])]);
       for (const url of urls) {
         if (!url) continue;
         if (isGif(url)) await getGif(url);

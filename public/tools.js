@@ -251,7 +251,6 @@ export async function setupTools({ api, notify, upload, addSticker, selectImage,
     selectLibrary(libraryId);
     stickers.showModal();
   }
-  $('#stickers').addEventListener('click', () => openLibrary($('#sender').value));
   $('#compose-library').addEventListener('click', () => openLibrary($('#sender').value));
   return {
     rememberImage(item) {

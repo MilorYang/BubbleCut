@@ -9,3 +9,7 @@
 /.idea/
 Thumbs.db
 .DS_Store
+
+/.qa/*
+!/.qa/*.js
+!/.qa/*.ps1
